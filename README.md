@@ -19,6 +19,10 @@ You can browse in a grid or a list and sort by name, date, size or type. Drives
 sit in the sidebar, and clicking an unmounted one mounts it. Search looks through
 subfolders, and clicking the empty part of the path bar lets you type a path.
 
+You can pin folders to Quick access in the sidebar, from the right-click menu or
+by dragging them there. Opening an executable binary runs it straight away, with
+no confirmation, from the folder it is in.
+
 Copying and moving show a progress bar you can cancel, and Ctrl+Z undoes the last
 operation. Nothing gets overwritten: if a name is taken, the new file gets
 `(copy)` added to it. Deleted files go to the trash, where you can restore them.

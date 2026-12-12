@@ -127,7 +127,8 @@ Item {
         if (entry.isDir)
             dialog.go(entry.path);
         else if (dialog.explorer)
-            Quickshell.execDetached(["xdg-open", entry.path]);
+            // Executable binaries run from their own folder; everything else opens in its app.
+            Quickshell.execDetached(["sh", "-c", 'if [ -x "$1" ] && head -c4 "$1" | grep -q ELF; then cd "${1%/*}/" && exec "$1"; else exec xdg-open "$1"; fi', "sh", entry.path]);
         else
             dialog.accept();
     }
@@ -212,6 +213,10 @@ Item {
                     add("apps", "Open with...", "", () => openWith(x, y, one.path));
                 if (!one.isDir && /\.(zip|7z|rar|iso|tar|tgz|tbz2|txz|tar\.(gz|xz|bz2|zst))$/i.test(one.name))
                     add("unarchive", "Extract here", "", () => FileOps.run(["extract", one.path], "Extracting"));
+                if (one.isDir && Settings.isPinned(one.path))
+                    add("keep_off", "Unpin from Quick access", "", () => Settings.unpin(one.path));
+                else if (one.isDir)
+                    add("keep", "Pin to Quick access", "", () => Settings.pin([one.path]));
                 if (inSearch)
                     add("folder_open", "Open containing folder", "", () => dialog.go(one.path.slice(0, one.path.lastIndexOf("/")) || "/"));
             }
@@ -234,6 +239,11 @@ Item {
             if (FileOps.history.length > 0)
                 add("undo", "Undo", "Ctrl+Z", () => FileOps.undo());
             if (paths.length === 0) {
+                const here = dialog.path;
+                if (Settings.isPinned(here))
+                    add("keep_off", "Unpin this folder", "", () => Settings.unpin(here));
+                else
+                    add("keep", "Pin this folder", "", () => Settings.pin([here]));
                 add("create_new_folder", "New folder", "Ctrl+Shift+N", newFolder);
                 add("terminal", "Open terminal here", "", () => Quickshell.execDetached({
                         command: [...GlobalConfig.general.apps.terminal],

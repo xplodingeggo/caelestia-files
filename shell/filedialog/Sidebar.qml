@@ -35,6 +35,20 @@ StyledRect {
         mounter.running = true;
     }
 
+    // Dropped items can be files or folders; only folders get pinned.
+    Process {
+        id: folderCheck
+
+        stdout: StdioCollector {
+            onStreamFinished: Settings.pin(text.split("\0").filter(p => p !== ""))
+        }
+    }
+
+    function pinDropped(urls: var): void {
+        const paths = urls.map(u => u.toString()).filter(u => u.startsWith("file://")).map(u => decodeURIComponent(u.slice(7)).replace(/(.)\/$/, "$1"));
+        folderCheck.exec(["sh", "-c", 'for p; do [ -d "$p" ] && printf "%s\\0" "$p"; done', "sh", ...paths]);
+    }
+
     implicitWidth: Sizes.sidebarWidth
     color: Colours.tPalette.m3surfaceContainer
 
@@ -83,6 +97,7 @@ StyledRect {
         property bool selected
 
         signal activated
+        signal menuRequested(point at)
 
         Layout.fillWidth: true
         implicitHeight: placeInner.implicitHeight + Tokens.padding.medium * 2
@@ -93,6 +108,11 @@ StyledRect {
         StateLayer {
             color: place.selected ? Colours.palette.m3onSecondaryContainer : Colours.palette.m3onSurface
             onClicked: place.activated()
+        }
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: eventPoint => place.menuRequested(eventPoint.position)
         }
 
         RowLayout {
@@ -153,6 +173,72 @@ StyledRect {
                     icon: modelData.icon
                     selected: root.dialog.path === modelData.path
                     onActivated: root.dialog.go(modelData.path)
+                }
+            }
+
+            StyledRect {
+                Layout.fillWidth: true
+                Layout.topMargin: Tokens.spacing.medium
+                implicitHeight: quickAccess.implicitHeight
+                radius: Tokens.rounding.medium
+                color: Qt.alpha(Colours.palette.m3primary, pinDrop.containsDrag ? 0.15 : 0)
+
+                ColumnLayout {
+                    id: quickAccess
+
+                    width: parent.width
+                    spacing: Tokens.spacing.extraSmall
+
+                    StyledText {
+                        Layout.leftMargin: Tokens.padding.large
+                        text: "Quick access"
+                        color: Colours.palette.m3outline
+                        font: Tokens.font.body.small
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Tokens.padding.large
+                        Layout.bottomMargin: Tokens.padding.small
+                        visible: Settings.pinned.length === 0
+                        text: "Drag folders here"
+                        color: Colours.palette.m3outline
+                        font: Tokens.font.body.small
+                        elide: Text.ElideRight
+                    }
+
+                    Repeater {
+                        model: Settings.pinned
+
+                        Place {
+                            id: pin
+
+                            required property string modelData
+
+                            name: modelData.slice(modelData.lastIndexOf("/") + 1) || "/"
+                            icon: "folder"
+                            selected: root.dialog.path === modelData
+                            onActivated: root.dialog.go(modelData)
+                            onMenuRequested: at => {
+                                const pos = pin.mapToItem(root.dialog.menu, at.x, at.y);
+                                root.dialog.menu.popup(pos.x, pos.y, [
+                                    {icon: "keep_off", label: "Unpin from Quick access", action: () => Settings.unpin(modelData)}
+                                ]);
+                            }
+                        }
+                    }
+                }
+
+                DropArea {
+                    id: pinDrop
+
+                    anchors.fill: parent
+                    keys: ["text/uri-list"]
+                    onDropped: drop => {
+                        // Always report a copy so the other app never deletes its folder.
+                        drop.accept(Qt.CopyAction);
+                        root.pinDropped(drop.urls);
+                    }
                 }
             }
 
