@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""xdg-desktop-portal FileChooser backend that opens Caelestia's file dialog.
+
+Runs the standalone config (~/.config/quickshell/caelestia-files) over
+Quickshell IPC, waits for it to write the chosen path, and returns it to the
+portal. Directory picks, save dialogs and any failure fall back to the GTK
+backend, so apps never lose their file picker.
+"""
+import os
+import subprocess
+import threading
+import time
+import urllib.parse
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+BUS_NAME = "org.freedesktop.impl.portal.desktop.caelestiafiles"
+OBJ_PATH = "/org/freedesktop/portal/desktop"
+IFACE = "org.freedesktop.impl.portal.FileChooser"
+GTK_NAME = "org.freedesktop.impl.portal.desktop.gtk"
+PICKER = "caelestia-files"
+OUT_DIR = os.path.join(GLib.get_user_runtime_dir(), "caelestia-files")
+
+XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.FileChooser">
+    <method name="OpenFile">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="SaveFile">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="SaveFiles">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+  </interface>
+</node>
+"""
+
+bus = None
+
+
+def picker_running_call(args):
+    return subprocess.run(
+        ["qs", "-c", PICKER, "ipc", "call", "picker", *args],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+    )
+
+
+def picker_listening():
+    """True when the picker config answers IPC with its picker target."""
+    try:
+        r = subprocess.run(["qs", "-c", PICKER, "ipc", "show"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+    return r.returncode == 0 and b"picker" in r.stdout
+
+
+def ensure_picker():
+    """Start the picker config if it isn't answering IPC yet."""
+    if picker_listening():
+        return True
+    subprocess.Popen(["qs", "-c", PICKER], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(50):
+        time.sleep(0.2)
+        if picker_listening():
+            return True
+    return False
+
+
+def filters_from(options):
+    """Turn portal filters into the picker's extension list ("png,jpg" or "*")."""
+    exts = []
+    raw = options.get("filters")
+    if raw is None:
+        return "*"
+    for _name, patterns in raw:
+        for kind, pattern in patterns:
+            if kind == 0 and pattern.startswith("*.") and pattern != "*.*":
+                exts.append(pattern[2:])
+            else:
+                return "*"  # mime types or wildcards: show everything
+    return ",".join(exts) if exts else "*"
+
+
+def gtk_fallback(method, args_variant, invocation):
+    """Hand the request to the GTK portal backend and relay its answer.
+
+    Async with no timeout: a save dialog stays open as long as the user likes.
+    """
+    def done(conn, result):
+        try:
+            invocation.return_value(conn.call_finish(result))
+        except GLib.Error as err:
+            invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.Failed", f"GTK fallback failed: {err}")
+
+    bus.call(GTK_NAME, OBJ_PATH, IFACE, method, args_variant,
+             GLib.VariantType("(ua{sv})"), Gio.DBusCallFlags.NONE,
+             GLib.MAXINT32, None, done)
+
+
+def pick_in_thread(invocation, title, options, outfile):
+    ok = ensure_picker()
+    if not ok:
+        GLib.idle_add(invocation.return_value, GLib.Variant("(ua{sv})", (2, {})))
+        return
+    filters = filters_from(options)
+    multiple = "true" if options.get("multiple", False) else "false"
+    picker_running_call(["open", title or "Select a file", filters, "", outfile, multiple])
+    deadline = time.time() + 3600
+    while time.time() < deadline and not os.path.exists(outfile):
+        time.sleep(0.2)
+    paths = []
+    if os.path.exists(outfile):
+        with open(outfile, "rb") as f:
+            paths = [p for p in f.read().split(b"\0") if p]
+        os.remove(outfile)
+    if paths:
+        uris = ["file://" + urllib.parse.quote_from_bytes(p) for p in paths]
+        reply = (0, {"uris": GLib.Variant("as", uris)})
+    else:
+        reply = (1, {})
+    GLib.idle_add(invocation.return_value, GLib.Variant("(ua{sv})", reply))
+
+
+def handle_call(conn, sender, path, iface, method, params, invocation, *_):
+    handle, app_id, parent, title, options = params.unpack()
+    if method == "OpenFile" and not options.get("directory", False):
+        os.makedirs(OUT_DIR, exist_ok=True)
+        outfile = os.path.join(OUT_DIR, f"pick-{time.time_ns()}.txt")
+        threading.Thread(
+            target=pick_in_thread,
+            args=(invocation, title, options, outfile),
+            daemon=True,
+        ).start()
+        return
+    # Directory picks and save dialogs go to GTK unchanged.
+    gtk_fallback(method, params, invocation)
+
+
+def on_bus_acquired(connection, name):
+    global bus
+    bus = connection
+    node = Gio.DBusNodeInfo.new_for_xml(XML)
+    connection.register_object(
+        OBJ_PATH, node.interfaces[0],
+        handle_call, None, None,
+    )
+
+
+if __name__ == "__main__":
+    loop = GLib.MainLoop()
+    Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
+                     on_bus_acquired, None, lambda *_: loop.quit())
+    loop.run()

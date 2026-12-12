@@ -1,0 +1,16 @@
+#!/bin/sh
+# Open Caelestia Files, optionally at a directory.
+# usage: caelestia-files [directory|file]
+dir=""
+[ -n "$1" ] && dir=$(realpath -- "$1")
+[ -f "$dir" ] && dir=$(dirname -- "$dir")
+qs -c caelestia-files ipc show >/dev/null 2>&1 || {
+    qs -c caelestia-files -d >/dev/null 2>&1
+    i=0
+    while [ $i -lt 50 ]; do
+        qs -c caelestia-files ipc show 2>/dev/null | grep -q files && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+exec qs -c caelestia-files ipc call files open "$dir"
