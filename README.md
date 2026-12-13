@@ -18,6 +18,8 @@ it. It started as a copy of the file dialog in their shell.
 You can browse in a grid or a list and sort by name, date, size or type. Drives
 sit in the sidebar, and clicking an unmounted one mounts it. Search looks through
 subfolders, and clicking the empty part of the path bar lets you type a path.
+Each time you run it you get a new window, and you can copy, paste and drag
+between them.
 
 You can pin folders to Quick access in the sidebar, from the right-click menu or
 by dragging them there. Opening an executable binary runs it straight away, with

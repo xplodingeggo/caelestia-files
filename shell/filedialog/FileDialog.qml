@@ -21,7 +21,6 @@ LazyLoader {
 
     signal accepted(paths: var)
     signal rejected
-    signal navigate(path: string)
 
     function open(): void {
         activeAsync = true;
@@ -110,14 +109,6 @@ LazyLoader {
         function goUp(): void {
             if (!inTrash && path !== "/")
                 go(path.slice(0, path.lastIndexOf("/")) || "/");
-        }
-
-        Connections {
-            function onNavigate(path: string): void {
-                root.go(path);
-            }
-
-            target: loader
         }
 
         implicitWidth: 1000

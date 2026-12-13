@@ -2,6 +2,7 @@
 //@ pragma DefaultEnv QS_DROP_EXPENSIVE_FONTS=1
 
 import "components/filedialog"
+import QtQml.Models
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -30,24 +31,35 @@ ShellRoot {
         onRejected: root.finish([])
     }
 
-    FileDialog {
-        id: files
+    // One entry per explorer window. Clipboard and undo history are shared.
+    ListModel {
+        id: windows
+    }
 
-        explorer: true
-        title: "Files"
+    Instantiator {
+        model: windows
+
+        delegate: FileDialog {
+            required property int index
+            required property string folder
+
+            explorer: true
+            title: "Files"
+            startPath: folder
+            Component.onCompleted: open()
+            // Removing the entry destroys this loader, so wait until it is done closing.
+            onRejected: Qt.callLater(row => windows.remove(row), index)
+        }
     }
 
     IpcHandler {
         target: "files"
 
-        // path: absolute directory, or "" for home
+        // path: absolute directory, or "" for home. Always opens a new window.
         function open(path: string): void {
-            const target = path === "" ? Quickshell.env("HOME") : path;
-            files.startPath = target;
-            if (files.active)
-                files.navigate(target);
-            else
-                files.open();
+            windows.append({
+                folder: path === "" ? Quickshell.env("HOME") : path
+            });
         }
     }
 

@@ -132,6 +132,7 @@ def drives():
 
     for device in json.loads(out)["blockdevices"]:
         walk(device)
+    found.sort(key=lambda drive: drive["mount"] != "/")  # System first, rest as found
     emit({"drives": found})
 
 
