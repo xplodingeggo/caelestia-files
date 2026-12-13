@@ -34,6 +34,11 @@ Drag and drop works in both directions with other apps, and so does copy and
 paste. There is also Open With, archive extraction, a properties window and
 thumbnails for images and videos.
 
+The right-click menu can compress the selection to `.tar.gz` or `.zip`. A small
+submenu picks the level: fast, normal or best. One item is named after itself and
+lands beside it; several items become `Archive.tar.gz` or `Archive.zip` in the
+current folder. Existing archives are never overwritten.
+
 If you install with `--portal`, other apps use it when they ask you to open a
 file, including apps that take several files at once.
 

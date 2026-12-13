@@ -8,6 +8,7 @@ usage: fileop.py copy|move DESTDIR SRC...
        fileop.py restore TRASH_URI...
        fileop.py emptytrash
        fileop.py extract ARCHIVE...
+       fileop.py compress FORMAT LEVEL DESTDIR SRC...
        fileop.py undo JOURNAL_JSON
 
 Stdout carries JSON lines: {"done", "total"} progress, then {"undo": [...]}.
@@ -20,7 +21,9 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import time
+import zipfile
 
 CHUNK = 1024 * 1024
 
@@ -206,6 +209,120 @@ def extract(archive, journal):
     journal.append({"op": "created", "path": target})
 
 
+def archive_base(path):
+    """Name for an archive made from one item: files lose their extension."""
+    name = os.path.basename(path.rstrip("/")) or "/"
+    if os.path.isdir(path) and not os.path.islink(path):
+        return name
+    stem = os.path.splitext(name)[0]
+    return stem or name
+
+
+def free_archive_path(directory, base, suffix):
+    """Return directory/base+suffix, adding (copy) instead of overwriting."""
+    path = os.path.join(directory, base + suffix)
+    n = 1
+    while os.path.lexists(path):
+        tag = "copy" if n == 1 else f"copy {n}"
+        path = os.path.join(directory, f"{base} ({tag}){suffix}")
+        n += 1
+    return path
+
+
+def archive_names(sources):
+    """One top-level name per source, made unique for several sources."""
+    used, names = set(), []
+    for src in sources:
+        name = os.path.basename(src.rstrip("/")) or "/"
+        if name in used:
+            parent = os.path.basename(os.path.dirname(src.rstrip("/"))) or "root"
+            name = f"{parent}/{name}"
+        candidate, n = name, 2
+        while candidate in used:
+            candidate = f"{name} ({n})"
+            n += 1
+        used.add(candidate)
+        names.append(candidate)
+    return names
+
+
+class CountingReader:
+    """File wrapper that reports every byte read, for the progress bar."""
+
+    def __init__(self, file, tick):
+        self.file, self.tick = file, tick
+
+    def read(self, size=-1):
+        data = self.file.read(size)
+        self.tick(len(data))
+        return data
+
+
+def add_tar(tar, path, arcname, tick):
+    info = tar.gettarinfo(path, arcname)
+    if info.isreg():
+        with open(path, "rb") as source:
+            tar.addfile(info, CountingReader(source, tick))
+    else:
+        tar.addfile(info)
+    if info.isdir():
+        with os.scandir(path) as entries:
+            for entry in sorted(entries, key=lambda e: e.name):
+                add_tar(tar, entry.path, arcname.rstrip("/") + "/" + entry.name, tick)
+
+
+def add_zip(zf, path, arcname, tick):
+    if os.path.isdir(path) and not os.path.islink(path):
+        zf.write(path, arcname)
+        with os.scandir(path) as entries:
+            for entry in sorted(entries, key=lambda e: e.name):
+                add_zip(zf, entry.path, arcname.rstrip("/") + "/" + entry.name, tick)
+    elif os.path.isfile(path):
+        info = zipfile.ZipInfo.from_file(path, arcname)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        with open(path, "rb") as source, zf.open(info, "w") as target:
+            while chunk := source.read(CHUNK):
+                target.write(chunk)
+                tick(len(chunk))
+    elif os.path.islink(path):
+        raise OSError(f"{path}: a zip cannot hold a link to a folder")
+
+
+def compress(fmt, level, dest, sources, journal, errors):
+    if fmt not in ("tar.gz", "zip"):
+        raise OSError(f"unknown format: {fmt}")
+    if not 0 <= level <= 9:
+        raise OSError(f"invalid compression level: {level}")
+    if not sources:
+        raise OSError("nothing to compress")
+    dest = os.path.abspath(dest)
+    sources = [os.path.abspath(src) for src in sources]
+    for src in sources:
+        if not os.path.lexists(src):
+            raise OSError(f"{src}: not found")
+    base = archive_base(sources[0]) if len(sources) == 1 else "Archive"
+    target = free_archive_path(dest, base, "." + fmt)
+    tick = Progress(sum(tree_size(src) for src in sources))
+    names = archive_names(sources)
+    try:
+        if fmt == "tar.gz":
+            with tarfile.open(target, "w:gz", compresslevel=level) as tar:
+                for src, name in zip(sources, names):
+                    add_tar(tar, src, name, tick)
+        else:
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=level) as zf:
+                for src, name in zip(sources, names):
+                    try:
+                        add_zip(zf, src, name, tick)
+                    except OSError as err:
+                        errors.append(f"{os.path.basename(src)}: {err}")
+    except BaseException:
+        if os.path.lexists(target):
+            os.remove(target)
+        raise
+    journal.append({"op": "created", "path": target})
+
+
 def undo(steps, errors):
     for step in reversed(steps):
         try:
@@ -255,6 +372,14 @@ def main(argv, journal, errors):
         gio("trash", "--empty")
     elif op == "extract":
         each(args, errors, lambda p: extract(p, journal))
+    elif op == "compress":
+        if len(args) < 3:
+            raise OSError("usage: compress FORMAT LEVEL DESTDIR SRC...")
+        try:
+            level = int(args[1])
+        except ValueError:
+            raise OSError(f"invalid compression level: {args[1]!r}")
+        compress(args[0], level, args[2], args[3:], journal, errors)
     elif op == "undo":
         undo(json.loads(args[0]), errors)
     else:

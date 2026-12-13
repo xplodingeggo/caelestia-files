@@ -1,4 +1,4 @@
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tarfile, tempfile, unittest, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "fileop.py")
@@ -125,6 +125,32 @@ class FileOpTest(unittest.TestCase):
         self.write("bad.zip", "not a zip")
         self.assertEqual(run("extract", "bad.zip").returncode, 1)
         self.assertNotIn("bad", os.listdir("."))
+
+    def test_compress_tar_gz_and_undo(self):
+        r = run("compress", "tar.gz", "6", "src", "src/a.txt", "src/dir")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with tarfile.open("src/Archive.tar.gz") as tar:
+            self.assertEqual(sorted(tar.getnames()), ["a.txt", "dir", "dir/inner"])
+        self.undo(r)
+        self.assertFalse(os.path.exists("src/Archive.tar.gz"))
+
+    def test_compress_zip_uses_source_name(self):
+        r = run("compress", "zip", "1", "src", "src/dir")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with zipfile.ZipFile("src/dir.zip") as zf:
+            self.assertEqual(sorted(zf.namelist()), ["dir/", "dir/inner"])
+
+    def test_compress_never_overwrites(self):
+        self.write("src/a.tar.gz", "old")
+        r = run("compress", "tar.gz", "9", "src", "src/a.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read("src/a.tar.gz"), "old")
+        with tarfile.open("src/a (copy).tar.gz") as tar:
+            self.assertEqual(tar.getnames(), ["a.txt"])
+
+    def test_compress_bad_level(self):
+        self.assertEqual(run("compress", "zip", "12", "src", "src/a.txt").returncode, 1)
+        self.assertFalse(os.path.exists("src/a.zip"))
 
     def test_one_failure_does_not_stop_others(self):
         r = run("copy", "dst", "src/missing", "src/a.txt")

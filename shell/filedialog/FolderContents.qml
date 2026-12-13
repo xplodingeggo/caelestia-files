@@ -234,6 +234,10 @@ Item {
                 const into = one?.isDir ? one.path : dialog.path;
                 add("content_paste", one?.isDir ? "Paste into folder" : "Paste", "Ctrl+V", () => FileOps.paste(into));
             }
+            if (paths.length > 0) {
+                add("archive", "Compress to tar.gz", "", () => compressMenu(x, y, "tar.gz"));
+                add("folder_zip", "Compress to zip", "", () => compressMenu(x, y, "zip"));
+            }
             if (one) {
                 add("edit", "Rename", "F2", rename);
                 add("link", "Copy path", "", () => Quickshell.clipboardText = one.path);
@@ -261,6 +265,24 @@ Item {
         }
         if (list.length > 0)
             dialog.menu.popup(x, y, list);
+    }
+
+    // Right-click -> Compress, then pick a level. The archive lands beside the
+    // item, or in the current folder when several items are selected.
+    function compressMenu(x: real, y: real, format: string): void {
+        dialog.menu.popup(x, y, [
+            {icon: "bolt", label: "Fast (level 1)", action: () => compress(format, 1)},
+            {icon: "balance", label: "Normal (level 6)", action: () => compress(format, 6)},
+            {icon: "verified", label: "Best (level 9)", action: () => compress(format, 9)}
+        ]);
+    }
+
+    function compress(format: string, level: int): void {
+        if (dialog.inTrash || selected.length === 0)
+            return;
+        const paths = [...selected];
+        const dir = paths.length === 1 ? paths[0].slice(0, paths[0].lastIndexOf("/")) || "/" : dialog.path;
+        FileOps.run(["compress", format, String(level), dir, ...paths], `Compressing to ${format}`);
     }
 
     // Typing letters selects the first name that starts with them. Pressing one
