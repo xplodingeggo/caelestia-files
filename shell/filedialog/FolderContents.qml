@@ -27,10 +27,16 @@ Item {
     property bool searching
     property bool truncated
     property string listError
+    // Letters typed at the view, used to jump to a name and to cycle its matches.
+    property string typeBuffer: ""
+    property double typeTime: 0
 
     readonly property bool grid: Settings.viewMode === "grid"
     readonly property bool inSearch: dialog.query !== "" && !dialog.inTrash
     readonly property string currentPath: items[view.currentIndex]?.path ?? ""
+    // Grid cells stretch with the window so long names get the room they need.
+    readonly property int gridColumns: Math.max(1, Math.floor(view.width / (Sizes.gridCellMin + Tokens.spacing.small)))
+    readonly property real gridCellWidth: view.width / gridColumns
 
     function focusView(): void {
         view.forceActiveFocus();
@@ -257,6 +263,28 @@ Item {
             dialog.menu.popup(x, y, list);
     }
 
+    // Typing letters selects the first name that starts with them. Pressing one
+    // letter again cycles through the entries that start with it.
+    function typeAhead(text: string): void {
+        if (items.length === 0)
+            return;
+        const now = Date.now();
+        typeBuffer = now - typeTime > 800 ? text : typeBuffer + text;
+        typeTime = now;
+
+        const lower = typeBuffer.toLowerCase();
+        const repeat = /^(.)\1+$/.test(lower);
+        const needle = repeat ? lower[0] : lower;
+        const start = repeat ? (view.currentIndex + 1) % items.length : 0;
+        for (let step = 0; step < items.length; step++) {
+            const index = (start + step) % items.length;
+            if (items[index].name.toLowerCase().startsWith(needle)) {
+                moveTo(index, 0);
+                return;
+            }
+        }
+    }
+
     function handleKey(event: var): void {
         const ctrl = event.modifiers & Qt.ControlModifier;
         const alt = event.modifiers & Qt.AltModifier;
@@ -326,6 +354,8 @@ Item {
             shift ? removeForever() : trash();
         else if (key === Qt.Key_Backspace)
             dialog.goUp();
+        else if (!ctrl && !alt && event.text.length === 1 && event.text.charCodeAt(0) >= 0x20)
+            typeAhead(event.text);
         else
             return;
         event.accepted = true;
@@ -586,8 +616,8 @@ Item {
         anchors.bottom: parent.bottom
         anchors.margins: Tokens.padding.extraSmall + Tokens.padding.medium
 
-        cellWidth: root.grid ? Sizes.itemWidth + Tokens.spacing.small : width
-        cellHeight: root.grid ? Sizes.itemWidth + Tokens.spacing.large + Tokens.padding.medium * 2 + 1 : Sizes.rowHeight
+        cellWidth: root.grid ? root.gridCellWidth : width
+        cellHeight: root.grid ? Sizes.itemWidth + Tokens.spacing.large + Tokens.padding.medium * 2 + Sizes.rowHeight / 2 : Sizes.rowHeight
 
         clip: true
         focus: true
@@ -669,7 +699,7 @@ Item {
                 Thumbs.request(modelData);
         }
 
-        width: root.grid ? Sizes.itemWidth : view.width - Tokens.padding.medium
+        width: root.grid ? Math.max(1, root.gridCellWidth - Tokens.spacing.small) : view.width - Tokens.padding.medium
         height: root.grid ? view.cellHeight - Tokens.spacing.small : Sizes.rowHeight - 2
 
         radius: root.grid ? Tokens.rounding.large : Tokens.rounding.small
@@ -778,7 +808,9 @@ Item {
 
             text: item.modelData.name
             horizontalAlignment: root.grid ? Text.AlignHCenter : Text.AlignLeft
-            elide: Text.ElideMiddle
+            elide: root.grid ? Text.ElideRight : Text.ElideMiddle
+            wrapMode: root.grid ? Text.WrapAtWordBoundaryOrAnywhere : Text.NoWrap
+            maximumLineCount: root.grid ? 2 : 1
         }
 
         StyledText {

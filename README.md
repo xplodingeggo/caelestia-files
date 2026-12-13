@@ -65,6 +65,7 @@ want Super+E to open the explorer.
 | Key | Action |
 | --- | --- |
 | Arrows, Home, End | Move (Shift extends the selection) |
+| Letters | Jump to a name; press the same letter again to cycle matches |
 | Enter, Backspace | Open, go up |
 | Alt+Left, Alt+Right | Back, forward |
 | Ctrl+L, Ctrl+F | Type a path, search |
