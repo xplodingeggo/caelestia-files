@@ -77,6 +77,7 @@ want Super+E to open the explorer.
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z | Copy, cut, paste, undo |
 | F2, Delete, Shift+Delete | Rename, move to trash, delete |
 | Ctrl+H, Ctrl+Shift+N, Alt+Enter | Hidden files, new folder, properties |
+| Alt+Shift+F4 | Open a terminal in the current folder |
 
 ## Limits
 

@@ -241,6 +241,8 @@ Item {
             if (one) {
                 add("edit", "Rename", "F2", rename);
                 add("link", "Copy path", "", () => Quickshell.clipboardText = one.path);
+                if (one.isDir)
+                    add("terminal", "Open terminal here", "", () => openTerminal(one.path));
             }
             if (paths.length > 0) {
                 add("delete", "Move to trash", "Del", trash);
@@ -255,16 +257,21 @@ Item {
                 else
                     add("keep", "Pin this folder", "", () => Settings.pin([here]));
                 add("create_new_folder", "New folder", "Ctrl+Shift+N", newFolder);
-                add("terminal", "Open terminal here", "", () => Quickshell.execDetached({
-                        command: [...GlobalConfig.general.apps.terminal],
-                        workingDirectory: dialog.path
-                    }));
+                add("terminal", "Open terminal here", "Alt+Shift+F4", () => openTerminal(here));
                 add("visibility", Settings.showHidden ? "Hide hidden files" : "Show hidden files", "Ctrl+H", () => Settings.showHidden = !Settings.showHidden);
             }
             add("info", "Properties", "Alt+Enter", properties);
         }
         if (list.length > 0)
             dialog.menu.popup(x, y, list);
+    }
+
+    // Opens the configured terminal in dir.
+    function openTerminal(dir: string): void {
+        Quickshell.execDetached({
+            command: [...GlobalConfig.general.apps.terminal],
+            workingDirectory: dir
+        });
     }
 
     // Right-click -> Compress, then pick a level. The archive lands beside the
@@ -316,7 +323,9 @@ Item {
         const at = view.currentIndex;
         const key = event.key;
 
-        if (alt && key === Qt.Key_Left)
+        if (alt && shift && key === Qt.Key_F4)
+            openTerminal(dialog.path);
+        else if (alt && key === Qt.Key_Left)
             dialog.goBack();
         else if (alt && key === Qt.Key_Right)
             dialog.goForward();
